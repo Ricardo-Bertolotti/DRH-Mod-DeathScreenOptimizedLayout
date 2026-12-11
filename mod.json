@@ -1,0 +1,10 @@
+{
+  "id": "death_screen_optimized_layout",
+  "name": "Death Screen Optimized Layout",
+  "description": "What the mod does, in one line.",
+  "version": "0.1.0",
+  "author": "Ricardo-Bertolotti",
+  "api": "1.7",
+  "entry": "Main",
+  "uses": []
+}
