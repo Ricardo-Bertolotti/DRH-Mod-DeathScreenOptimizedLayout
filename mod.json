@@ -1,10 +1,11 @@
 {
   "id": "death_screen_optimized_layout",
   "name": "Death Screen Optimized Layout",
-  "description": "What the mod does, in one line.",
-  "version": "0.1.0",
-  "author": "Ricardo-Bertolotti",
+  "description": "A smaller knocked-out screen: a top bar and a small revive panel, so you can watch your allies.",
+  "version": "1.0.0",
+  "author": "RB7",
   "api": "1.7",
   "entry": "Main",
-  "uses": []
+  "uses": ["extends"],
+  "drh": "20"
 }
