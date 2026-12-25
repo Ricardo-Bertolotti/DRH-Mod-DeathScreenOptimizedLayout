@@ -2,10 +2,10 @@
   "id": "death_screen_optimized_layout",
   "name": "Death Screen Optimized Layout",
   "description": "A smaller knocked-out screen: a top bar and a small revive panel, so you can watch your allies.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "RB7",
-  "api": "1.7",
+  "api": "1.8",
   "entry": "Main",
   "uses": ["extends"],
-  "drh": "20"
+  "drh": "21"
 }

@@ -23,8 +23,19 @@ class Main extends Mod {
 
 	static inline var POPUP_LAYER = 105;
 
-	/** The game fills the panel right after adding it; the tab slides in for 0.5 s. */
-	static inline var TAB_MS = 600;
+	/**
+	 * The game slides the tab in to this x, writing its place on each frame, half a second when all goes
+	 * well: looked at every TAB_MS until it is there, TAB_TRIES times at most.
+	 */
+	static inline var TAB_X = 20;
+
+	static inline var TAB_MS = 100;
+
+	static inline var TAB_TRIES = 100;
+
+	static inline var TAB_KEY = 9;
+
+	static inline var ENTER_KEY = 13;
 
 	var ctx:Context;
 
@@ -58,6 +69,11 @@ class Main extends Mod {
 				if (layout != null)
 					layout.toggleBoth();
 			});
+		ctx.onKeyDown(function(code:UInt) {
+			if (layout == null)
+				return false;
+			return code == TAB_KEY ? layout.nextArrow() : code == ENTER_KEY && layout.sparesBomb();
+		});
 	}
 
 	override public function ready(ctx:Context):Void {
@@ -77,7 +93,10 @@ class Main extends Mod {
 		if (kingHidden)
 			setKing(false);
 		dropKing(null);
-		panelGone(null);
+		if (panel != null)
+			panel.removeEventListener(Event.REMOVED_FROM_STAGE, panelGone);
+		unarrange();
+		panel = null;
 		screens = popups = null;
 	}
 
@@ -117,7 +136,7 @@ class Main extends Mod {
 	 */
 	function arrange(box:DisplayObjectContainer):Void {
 		unarrange();
-		layout = new Layout(popups);
+		layout = new Layout(ctx.core.facade, popups);
 		layout.onToggle = function(what) ctx.log(what);
 		layout.conceal(box);
 		if (screens != null)
@@ -136,15 +155,25 @@ class Main extends Mod {
 			// Whatever happened, the revive buttons must be seen.
 			layout.reveal(box);
 		}, 0);
+		waitForTab(TAB_TRIES);
+	}
+
+	/** The tab is placed once its slide is over: before, the slide would take it away from the bar again. */
+	function waitForTab(tries:Int):Void {
 		later = Timer.delay(function() {
 			later = null;
-			if (layout == null || box.stage == null)
+			if (layout == null || panel == null || panel.stage == null)
 				return;
 			var tab = Layout.spacebarTab(popups);
+			if (tries > 1 && (tab == null || tab.x < TAB_X - 0.5)) {
+				waitForTab(tries - 1);
+				return;
+			}
 			if (tab != null)
 				layout.tab(tab);
-			// The countdown's screen may have come after the panel.
+			// The countdown's screen, and the game's menu, may have come after the panel.
 			placeCountdown();
+			layout.link();
 		}, TAB_MS);
 	}
 
@@ -172,11 +201,18 @@ class Main extends Mod {
 		layout = null;
 	}
 
+	/**
+	 * Revived, or the dungeon is lost: then the game takes the panel away and leaves its tab for the last
+	 * seconds. It is of no more use, and it would be back at the left: hidden until the game drops it too.
+	 */
 	function panelGone(_):Void {
 		if (panel != null)
 			panel.removeEventListener(Event.REMOVED_FROM_STAGE, panelGone);
+		var tab = Layout.spacebarTab(popups);
 		unarrange();
 		panel = null;
+		if (tab != null)
+			tab.visible = false;
 	}
 
 	function stopTimers():Void {

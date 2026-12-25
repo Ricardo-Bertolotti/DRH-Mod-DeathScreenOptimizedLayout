@@ -1,13 +1,20 @@
 package mods.death_screen_optimized_layout;
 
+import brain.uI.UIButton;
+import brain.uI.UIObject;
+import dBGlobals.DBGlobal;
+import facade.DBFacade;
+import input.MenuNavigationController;
+import openfl.display.BitmapData;
 import openfl.display.DisplayObject;
 import openfl.display.DisplayObjectContainer;
 import openfl.display.Graphics;
 import openfl.display.InteractiveObject;
+import openfl.display.MovieClip;
 import openfl.display.Sprite;
-import openfl.events.MouseEvent;
 import openfl.filters.BitmapFilter;
 import openfl.filters.ColorMatrixFilter;
+import openfl.geom.Matrix;
 import openfl.geom.Point;
 import openfl.geom.Rectangle;
 import openfl.text.TextField;
@@ -24,6 +31,9 @@ import openfl.text.TextFormatAlign;
  * - the revive panel as a box at the bottom right: KNOCKED OUT with the game's line after it and a
  *   hide button, then Solo and Party (label, the bombs, the owned count, Use or the gem price), and in
  *   Ultimate Rampage the four reward chests side by side, then the coin icon with the total.
+ *
+ * The two hide buttons are the game's kind of button, in the menu it opens with the panel, above its Use:
+ * the mouse, Tab, the arrow keys and a controller all reach them, so the keyboard need not stay on a bomb.
  *
  * Every piece keeps its parent and stays the game's (its buttons work as before). The countdown is the
  * game's for the whole floor, so `restore()` gives everything back when the panel leaves; the panel and
@@ -81,7 +91,8 @@ class Layout {
 	/** Ultimate Rampage's reward: the chests side by side in the left part, the coins in the right. */
 	static inline final REWARD_H = 64.0;
 
-	static inline final CHEST_H = 40.0;
+	/** The longer side of each chest, as it is seen. */
+	static inline final CHEST_SIZE = 44.0;
 
 	static inline final CHEST_PART = 0.6;
 
@@ -89,6 +100,9 @@ class Layout {
 	static inline final CHEST_STEP = 60.0;
 
 	static inline final BUTTON_W = 34.0;
+
+	/** Too faint for any pixel, but not 0, with which nothing under it can be drawn to be measured. */
+	static inline final UNSEEN = 0.001;
 
 	/** Red and green swapped (Exit), red and blue swapped (the spacebar); white and black stay. */
 	static final TO_RED = [0.0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0];
@@ -111,6 +125,15 @@ class Layout {
 
 	/** Called on each hide or show, for the log. */
 	public var onToggle:Null<String->Void>;
+
+	/** The game's menu while the panel can be used, and how the names of its two bomb buttons start. */
+	static inline final MENU = "REVIVE_MENU";
+
+	static inline final BOMB = "prompt_button_1_";
+
+	var game:DBFacade;
+
+	var menus:MenuNavigationController;
 
 	var layer:DisplayObject;
 
@@ -146,9 +169,12 @@ class Layout {
 
 	var back:Null<Sprite>;
 
-	var boxButton:Null<Sprite>;
+	var boxButton:Null<UIButton>;
 
-	var barButton:Null<Sprite>;
+	var barButton:Null<UIButton>;
+
+	/** The game's Use button our two are linked to, once its menu is open. */
+	var use:Null<UIObject>;
 
 	var caption:Null<TextField>;
 
@@ -156,7 +182,9 @@ class Layout {
 	var tucked:Array<Moved> = [];
 
 	/** Only once the layer is on stage (the panel was just added to it). */
-	public function new(layer:DisplayObject) {
+	public function new(game:DBFacade, layer:DisplayObject) {
+		this.game = game;
+		menus = game.menuNavigationController;
 		this.layer = layer;
 		var corner = layer.globalToLocal(new Point(layer.stage.stageWidth, layer.stage.stageHeight));
 		viewW = corner.x;
@@ -170,7 +198,7 @@ class Layout {
 			if (m.obj == obj)
 				return;
 		concealed.push(new Moved(obj));
-		obj.alpha = 0;
+		obj.alpha = UNSEEN;
 	}
 
 	/** Back to the game's own transparency. */
@@ -320,6 +348,7 @@ class Layout {
 		paint();
 		if (boxHidden)
 			hideBox(true);
+		link();
 	}
 
 	/**
@@ -369,7 +398,7 @@ class Layout {
 		var y = top + HEAD_H + 2 * ROW_H, cy = y + REWARD_H / 2, part = w * CHEST_PART;
 		hide(reward.getChildByName("label_currentReward"));
 		for (i in 0...4)
-			fitIn(reward.getChildByName("loot_0" + (i + 1)), CHEST_H, 0.5, left + part / 2 + (i - 1.5) * CHEST_STEP, cy);
+			chest(Std.downcast(reward.getChildByName("loot_0" + (i + 1)), DisplayObjectContainer), left + part / 2 + (i - 1.5) * CHEST_STEP, cy);
 		var coinLeft = left + part + 16;
 		for (i in 0...reward.numChildren) {
 			var child = reward.getChildAt(i);
@@ -380,6 +409,42 @@ class Layout {
 		if (coins != null)
 			relabel(coins, commas(coins.text));
 		text(coins, 26, 0.5, (coinLeft + 40 + left + w - 14) / 2, cy, null);
+	}
+
+	/** A chest by its pixels: its bounds hold the burst of light of its opening too, larger and not seen here. */
+	function chest(slot:Null<DisplayObjectContainer>, x:Float, cy:Float):Void {
+		if (slot == null)
+			return;
+		var b = pixels(slot);
+		if (b == null) {
+			fitIn(slot, CHEST_SIZE, 0.5, x, cy);
+			return;
+		}
+		remember(slot);
+		var from = layer.globalToLocal(slot.localToGlobal(b.topLeft)), to = layer.globalToLocal(slot.localToGlobal(b.bottomRight));
+		var factor = CHEST_SIZE / Math.max(to.x - from.x, to.y - from.y);
+		slot.scaleX *= factor;
+		slot.scaleY *= factor;
+		var middle = layer.globalToLocal(slot.localToGlobal(new Point(b.x + b.width / 2, b.y + b.height / 2)));
+		shift(slot, middle.x, middle.y, x, cy);
+	}
+
+	/** What is drawn of a chest's slot, in its own units: drawn once, twice as large, and freed. */
+	static function pixels(slot:DisplayObjectContainer):Null<Rectangle> {
+		var b = slot.getBounds(slot);
+		if (b.width <= 0 || b.height <= 0)
+			return null;
+		// A chest already received is grey by a filter, with which it can not be drawn here.
+		var grey = [for (i in 0...slot.numChildren) slot.getChildAt(i).filters];
+		for (i in 0...grey.length)
+			slot.getChildAt(i).filters = [];
+		var image = new BitmapData(Math.ceil(b.width * 2), Math.ceil(b.height * 2), true, 0);
+		image.draw(slot, new Matrix(2, 0, 0, 2, -b.x * 2, -b.y * 2));
+		for (i in 0...grey.length)
+			slot.getChildAt(i).filters = grey[i];
+		var seen = image.getColorBoundsRect(0xFF000000, 0, false);
+		image.dispose();
+		return seen.width == 0 || seen.height == 0 ? null : new Rectangle(b.x + seen.x / 2, b.y + seen.y / 2, seen.width / 2, seen.height / 2);
 	}
 
 	/**
@@ -428,6 +493,13 @@ class Layout {
 		if (exit != null) {
 			var art = exit.getChildByName("up");
 			centre(exit, art == null ? exit : art, cx, BAR_Y + BUTTON_DY);
+			// On whole screen pixels: at a half one, its black edge at the left is not drawn.
+			if (art != null && exit.stage != null) {
+				var b = art.getBounds(exit.stage);
+				var from = exit.parent.globalToLocal(b.topLeft), to = exit.parent.globalToLocal(new Point(Math.round(b.x), Math.round(b.y)));
+				exit.x += to.x - from.x;
+				exit.y += to.y - from.y;
+			}
 		}
 		if (caption != null)
 			centre(caption, caption, cx, BAR_Y + CAPTION_DY);
@@ -437,29 +509,77 @@ class Layout {
 	}
 
 	/** A green button of ours on the panel (x, y in the layer's units): an arrow drawn by paint(). */
-	function makeButton(x:Float, y:Float, onClick:MouseEvent->Void):Sprite {
+	function makeButton(x:Float, y:Float, onUse:Void->Void):UIButton {
 		var at = toPanel(x, y), end = toPanel(x + 1, y + 1);
-		var b = new Sprite();
-		b.x = at.x;
-		b.y = at.y;
-		b.scaleX = end.x - at.x;
-		b.scaleY = end.y - at.y;
-		b.buttonMode = true;
-		b.mouseChildren = false;
-		b.addEventListener(MouseEvent.CLICK, onClick);
-		panel.addChild(b);
+		var clip = new MovieClip();
+		clip.x = at.x;
+		clip.y = at.y;
+		clip.scaleX = end.x - at.x;
+		clip.scaleY = end.y - at.y;
+		panel.addChild(clip);
+		var b = new UIButton(game, clip);
+		b.rolloverFilter = DBGlobal.UI_ROLLOVER_FILTER;
+		b.releaseCallback = onUse;
 		return b;
 	}
 
-	function onBoxButton(e:MouseEvent):Void {
-		e.stopPropagation();
+	/**
+	 * Puts our buttons in the game's menu once it is open: Up from Use is the box's arrow, then the bar's.
+	 * While the box is hidden its bombs can not be seen, so the keys must not be on one: the box's arrow
+	 * takes them, and Down does not lead back.
+	 */
+	public function link():Void {
+		if (panel == null || boxButton == null || menus.getTopUILayer() != MENU)
+			return;
+		if (use == null) {
+			for (one in menus.collectCurrentLayerObjects()) {
+				var button = Std.downcast((one : Dynamic), UIObject);
+				if (button != null && button.root != null && button.root.name == BOMB + "buy_me")
+					use = button;
+			}
+			if (use == null)
+				return;
+			barButton.isAbove(boxButton);
+			use.upNavigation = boxButton;
+		}
+		if (boxHidden) {
+			boxButton.clearDownNavigation();
+			if (onBomb())
+				menus.setFocusedUiObject(boxButton);
+		} else if (boxButton.downNavigation == null)
+			boxButton.downNavigation = use;
+	}
+
+	/** The menu keys are on one of the game's bomb buttons. */
+	function onBomb():Bool {
+		var on = menus.focusedUiObject;
+		return on != null && on.root != null && StringTools.startsWith(on.root.name, BOMB);
+	}
+
+	/** Tab: the box's arrow, then the bar's, and back, never a bomb. True once it moved. */
+	public function nextArrow():Bool {
+		link();
+		if (use == null || menus.getTopUILayer() != MENU)
+			return false;
+		menus.setFocusedUiObject(menus.focusedUiObject == boxButton ? barButton : boxButton);
+		return true;
+	}
+
+	/** Enter on a bomb of the hidden box: the keys go to the arrow instead. True when that was so. */
+	public function sparesBomb():Bool {
+		if (!boxHidden || menus.getTopUILayer() != MENU || !onBomb())
+			return false;
+		link();
+		return true;
+	}
+
+	function onBoxButton():Void {
 		hideBox(!boxHidden);
 		if (onToggle != null)
 			onToggle(boxHidden ? "box hidden" : "box shown");
 	}
 
-	function onBarButton(e:MouseEvent):Void {
-		e.stopPropagation();
+	function onBarButton():Void {
 		setBar(!barHidden);
 		if (onToggle != null)
 			onToggle(barHidden ? "bar hidden" : "bar shown");
@@ -501,8 +621,8 @@ class Layout {
 
 	static inline final DOWN = 3;
 
-	static function arrow(b:Sprite, way:Int):Void {
-		var g = b.graphics;
+	static function arrow(b:UIButton, way:Int):Void {
+		var g = b.root.graphics;
 		g.clear();
 		g.lineStyle(1, 0x0E4A12);
 		g.beginFill(0x2E9E3A);
@@ -538,7 +658,7 @@ class Layout {
 		if (on) {
 			for (i in 0...panel.numChildren) {
 				var child = panel.getChildAt(i);
-				if (child == back || child == boxButton || child == barButton || child == exit || child == caption)
+				if (child == back || child == boxButton.root || child == barButton.root || child == exit || child == caption)
 					continue;
 				tucked.push(new Moved(child));
 				child.alpha = 0;
@@ -547,6 +667,7 @@ class Layout {
 		} else
 			untuck();
 		paint();
+		link();
 	}
 
 	function untuck():Void {
@@ -575,11 +696,16 @@ class Layout {
 		for (m in moved)
 			m.give();
 		moved = [];
-		if (boxButton != null)
-			boxButton.removeEventListener(MouseEvent.CLICK, onBoxButton);
-		if (barButton != null)
-			barButton.removeEventListener(MouseEvent.CLICK, onBarButton);
-		var own:Array<Null<DisplayObject>> = [back, boxButton, barButton, caption, bar];
+		// The game's Use is destroyed with the panel; without its panel's end, it forgets our button.
+		if (use != null && use.root != null)
+			use.clearUpNavigation();
+		use = null;
+		for (button in [boxButton, barButton])
+			if (button != null) {
+				button.detach();
+				button.destroy();
+			}
+		var own:Array<Null<DisplayObject>> = [back, caption, bar];
 		for (ours in own)
 			if (ours != null && ours.parent != null)
 				ours.parent.removeChild(ours);
@@ -702,20 +828,20 @@ class Layout {
 		return m;
 	}
 
-	/** The game's spacebar tab on the pop-up layer: a pop-up of its own with a "tab" and a "label". */
+	/** The game's spacebar tab on the pop-up layer (a pop-up of its own with a "tab" and a "label"), not one we are done with. */
 	public static function spacebarTab(popups:DisplayObject):Null<DisplayObjectContainer> {
 		var layer = Std.downcast(popups, DisplayObjectContainer);
 		if (layer == null)
 			return null;
 		for (i in 0...layer.numChildren) {
 			var holder = Std.downcast(layer.getChildAt(i), DisplayObjectContainer);
-			if (holder == null)
+			if (holder == null || !holder.visible)
 				continue;
 			if (holder.getChildByName("tab") != null && holder.getChildByName("label") != null)
 				return holder;
 			for (k in 0...holder.numChildren) {
 				var box = Std.downcast(holder.getChildAt(k), DisplayObjectContainer);
-				if (box != null && box.getChildByName("tab") != null && box.getChildByName("label") != null)
+				if (box != null && box.visible && box.getChildByName("tab") != null && box.getChildByName("label") != null)
 					return box;
 			}
 		}
